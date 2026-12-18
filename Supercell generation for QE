@@ -1,0 +1,119 @@
+import os
+from ase.io import read, write
+from google.colab import files
+
+def create_supercell_qe_pp_two_uploads():
+    """
+    Reads a QE output file, creates a 3x3x3 supercell, and writes a QE input file
+    after two separate file upload steps.
+    """
+
+    # --- STEP 1: Define Pseudo-potential Mappings (Based on User Input) ---
+    # The keys must be the element symbols (Sr, Ta, N, O).
+    # The values MUST be the exact filenames of the UPF files.
+    pp_files = {
+        'Sr': 'Sr.pbe-spn-rrkjus_psl.1.0.0.UPF',
+        'Ta': 'Ta.pbe-spn-rrkjus_psl.1.0.0.UPF',
+        'N':  'N.pbe-n-rrkjus_psl.1.0.0.UPF',
+        'O':  'O.pbe-n-rrkjus_psl.1.0.0.UPF'
+    }
+
+    # --- STEP 2: Upload QE Output File ---
+    print("--- ENTRY 1: Upload QE Output File ---")
+    print("Please upload your Quantum ESPRESSO vc-relax output file (e.g., srtano2.vcrelax.out).")
+
+    try:
+        output_uploaded = files.upload()
+    except Exception as e:
+        print(f"\n❌ Error during QE output file upload: {e}")
+        return
+
+    if not output_uploaded:
+        print("\n❌ Error: No QE output file was uploaded. Aborting.")
+        return
+
+    qe_output_filename = next(iter(output_uploaded))
+    print(f"✅ QE Output File Uploaded: **{qe_output_filename}**")
+
+    # --- STEP 3: Upload Pseudo-potential Files ---
+    print("\n--- ENTRY 2: Upload Pseudo-potential Files ---")
+    print(f"Please upload all {len(pp_files)} required PP files: {', '.join(pp_files.values())}")
+
+    try:
+        pp_uploaded = files.upload()
+    except Exception as e:
+        print(f"\n❌ Error during Pseudo-potential file upload: {e}")
+        # Clean up the QE output file for tidy storage
+        os.remove(qe_output_filename)
+        return
+
+    # Check if all PP files were uploaded (basic check)
+    uploaded_pp_names = set(pp_uploaded.keys())
+    required_pp_names = set(pp_files.values())
+    missing_pp = required_pp_names - uploaded_pp_names
+
+    if missing_pp:
+        print(f"⚠️ Warning: The following required PP files were not uploaded: {', '.join(missing_pp)}")
+        print("The script will still attempt to run, but Quantum ESPRESSO will fail without these files present.")
+
+    # --- STEP 4: Read Structure and Create Supercell ---
+    try:
+        print(f"\nStep 3: Reading structure from '{qe_output_filename}'...")
+        # Read the final relaxed structure from the QE output file
+        unit_cell = read(qe_output_filename, format='espresso-out')
+
+        # Check structure validity (e.g., non-empty)
+        if len(unit_cell) == 0:
+            raise ValueError("Structure is empty (0 atoms). File likely corrupt or incompatible.")
+
+        print(f"✅ Unit cell successfully read with {len(unit_cell)} atoms.")
+
+    except Exception as e:
+        print(f"\n❌ **Error reading file** - Incompatible QE output format.")
+        print(f"   Details: {e}")
+        # Clean up uploaded files
+        for f in output_uploaded: os.remove(f)
+        for f in pp_uploaded: os.remove(f)
+        return
+
+    # Create the 3x3x3 supercell (using the .repeat() method for compatibility)
+    supercell_repetitions = (3, 3, 3)
+    supercell = unit_cell.repeat(supercell_repetitions)
+
+    # --- STEP 5: Write QE Input File with Pseudo-potential Links ---
+    output_filename = 'SrTaNO2_3x3x3_supercell.in'
+
+    try:
+        # Pass the pseudo-potential dictionary to the QE writer!
+        write(
+            output_filename,
+            supercell,
+            format='espresso-in',
+            pseudopotentials=pp_files
+        )
+
+        # Output confirmation
+        print(f"\nStep 4: Creating and saving supercell QE input file...")
+        print(f"\n✅ **Supercell QE input file successfully created and saved!**")
+        print(f"* Original unit cell atoms: {len(unit_cell)}")
+        print(f"* Supercell atoms (3x3x3): {len(supercell)} (which is {len(unit_cell)} * 3*3*3)")
+        print(f"* Structure saved locally in Colab as: **{output_filename}**")
+
+        # Offer to download the file
+        print("\nStep 5: Downloading the supercell QE input file.")
+        files.download(output_filename)
+
+    except Exception as e:
+        print(f"\n❌ **Error writing output file.**")
+        print(f"   Details: {e}")
+
+    # Clean up all uploaded files at the end
+    finally:
+        for f in output_uploaded:
+            if os.path.exists(f): os.remove(f)
+        for f in pp_uploaded:
+            if os.path.exists(f): os.remove(f)
+
+
+if __name__ == "__main__":
+    create_supercell_qe_pp_two_uploads()
